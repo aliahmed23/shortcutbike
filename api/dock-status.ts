@@ -6,12 +6,8 @@ const GBFS_ROOT = 'https://gbfs.citibikenyc.com/gbfs/gbfs.json';
 const FALLBACK_STATION_INFO = 'https://gbfs.citibikenyc.com/gbfs/en/station_information.json';
 const FALLBACK_STATION_STATUS = 'https://gbfs.citibikenyc.com/gbfs/en/station_status.json';
 
-const WALK_METERS_PER_MINUTE = 80; // ~3mph average walking pace
-const NEARBY_CANDIDATE_COUNT = 3;
-
-// Tune these once real thresholds are decided.
-const MIN_BIKES_TO_BE_GOOD = 2;
-const MIN_DOCKS_TO_BE_GOOD = 2;
+const BIKE_METERS_PER_MINUTE = 200; // ~12km/h city riding pace
+const NEARBY_DOCK_COUNT = 3;
 
 interface StationInfo {
   station_id: string;
@@ -22,21 +18,15 @@ interface StationInfo {
 
 interface StationStatus {
   station_id: string;
-  num_bikes_available: number;
-  num_ebikes_available?: number;
   num_docks_available: number;
-  is_renting: number;
   is_returning: number;
 }
 
 interface Dock {
   name: string;
   distanceMeters: number;
-  bikes: number;
-  ebikes: number;
   docksAvailable: number;
-  isGood: boolean;
-  reason?: string;
+  acceptingReturns: boolean;
 }
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -123,62 +113,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const docks: Dock[] = stations
       .map((station) => {
         const st = statusById.get(station.station_id);
-        if (!st || !st.is_renting || !st.is_returning) return null;
-
-        const bikes = st.num_bikes_available ?? 0;
-        const ebikes = st.num_ebikes_available ?? 0;
-        const docksAvailable = st.num_docks_available ?? 0;
-
-        let isGood = true;
-        let reason: string | undefined;
-        if (bikes + ebikes < MIN_BIKES_TO_BE_GOOD) {
-          isGood = false;
-          reason = "it's almost empty";
-        } else if (docksAvailable < MIN_DOCKS_TO_BE_GOOD) {
-          isGood = false;
-          reason = "it's almost full";
-        }
+        if (!st) return null;
 
         return {
           name: station.name,
           distanceMeters: haversineMeters(location.lat, location.lng, station.lat, station.lon),
-          bikes,
-          ebikes,
-          docksAvailable,
-          isGood,
-          reason,
+          docksAvailable: st.num_docks_available ?? 0,
+          acceptingReturns: !!st.is_returning,
         } as Dock;
       })
       .filter((d): d is Dock => d !== null)
       .sort((a, b) => a.distanceMeters - b.distanceMeters)
-      .slice(0, NEARBY_CANDIDATE_COUNT);
+      .slice(0, NEARBY_DOCK_COUNT);
 
     if (docks.length === 0) {
       res.status(200).send('No nearby docks found.');
       return;
     }
 
-    const minutesAway = (d: Dock) => Math.max(1, Math.round(d.distanceMeters / WALK_METERS_PER_MINUTE));
+    const describe = (d: Dock) => {
+      const mins = Math.max(1, Math.round(d.distanceMeters / BIKE_METERS_PER_MINUTE));
+      const status = d.acceptingReturns ? `${d.docksAvailable} open` : 'not accepting returns';
+      return `${d.name}, ${mins} min, ${status}`;
+    };
 
-    const closestGood = docks.find((d) => d.isGood);
-    const avoidList = docks.filter((d) => !d.isGood);
-
-    const sentences: string[] = [];
-
-    if (closestGood) {
-      const mins = minutesAway(closestGood);
-      sentences.push(
-        `Closest good dock is ${closestGood.name}, ${mins} minute${mins === 1 ? '' : 's'} away, with ${closestGood.bikes} bikes and ${closestGood.ebikes} e-bikes.`
-      );
-    } else {
-      sentences.push('No good docks nearby right now.');
-    }
-
-    for (const bad of avoidList) {
-      sentences.push(`Avoid ${bad.name}, ${bad.reason}.`);
-    }
-
-    res.status(200).send(sentences.join(' '));
+    res.status(200).send(docks.map(describe).join('. ') + '.');
   } catch (err) {
     res.status(502).send('Could not reach bike share data right now.');
   }
