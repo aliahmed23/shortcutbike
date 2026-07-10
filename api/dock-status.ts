@@ -6,7 +6,6 @@ const GBFS_ROOT = 'https://gbfs.citibikenyc.com/gbfs/gbfs.json';
 const FALLBACK_STATION_INFO = 'https://gbfs.citibikenyc.com/gbfs/en/station_information.json';
 const FALLBACK_STATION_STATUS = 'https://gbfs.citibikenyc.com/gbfs/en/station_status.json';
 
-const BIKE_METERS_PER_MINUTE = 200; // ~12km/h city riding pace
 const NEARBY_DOCK_COUNT = 3;
 
 interface StationInfo {
@@ -132,9 +131,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const describe = (d: Dock) => {
-      const mins = Math.max(1, Math.round(d.distanceMeters / BIKE_METERS_PER_MINUTE));
       const status = d.acceptingReturns ? `${d.docksAvailable} open` : 'not accepting returns';
-      return `${d.name}, ${mins} min, ${status}`;
+      return `${d.name}, ${status}`;
     };
 
     res.status(200).send(docks.map(describe).join('. ') + '.');
