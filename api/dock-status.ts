@@ -89,13 +89,13 @@ function parseLocation(req: VercelRequest): { lat: number; lng: number } | null 
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
-    res.status(405).send('Use POST.');
+    res.status(405).json({ error: 'Use POST.' });
     return;
   }
 
   const location = parseLocation(req);
   if (!location) {
-    res.status(400).send('Missing or invalid location. Send lat/lng (or latitude/longitude).');
+    res.status(400).json({ error: 'Missing or invalid location. Send lat/lng (or latitude/longitude).' });
     return;
   }
 
@@ -126,7 +126,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .slice(0, NEARBY_DOCK_COUNT);
 
     if (docks.length === 0) {
-      res.status(200).send('No nearby docks found.');
+      res.status(200).json({ summary: 'No nearby docks found.', docks: [] });
       return;
     }
 
@@ -135,8 +135,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return `${d.name}, ${status}`;
     };
 
-    res.status(200).send(docks.map(describe).join('. ') + '.');
+    res.status(200).json({
+      summary: docks.map(describe).join('. ') + '.',
+      docks: docks.map((d) => ({
+        name: d.name,
+        open: d.docksAvailable,
+        acceptingReturns: d.acceptingReturns,
+      })),
+    });
   } catch (err) {
-    res.status(502).send('Could not reach bike share data right now.');
+    res.status(502).json({ error: 'Could not reach bike share data right now.' });
   }
 }
