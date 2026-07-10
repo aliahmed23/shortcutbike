@@ -126,7 +126,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .slice(0, NEARBY_DOCK_COUNT);
 
     if (docks.length === 0) {
-      res.status(200).json({ summary: 'No nearby docks found.', docks: [] });
+      res.status(200).json({ summary: 'No nearby docks found.' });
       return;
     }
 
@@ -135,14 +135,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return `${d.name}, ${status}`;
     };
 
-    res.status(200).json({
-      summary: docks.map(describe).join('. ') + '.',
-      docks: docks.map((d) => ({
-        name: d.name,
-        open: d.docksAvailable,
-        acceptingReturns: d.acceptingReturns,
-      })),
-    });
+    res.status(200).json({ summary: docks.map(describe).join('. ') + '.' });
   } catch (err) {
     res.status(502).json({ error: 'Could not reach bike share data right now.' });
   }
