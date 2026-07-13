@@ -6,7 +6,7 @@ const GBFS_ROOT = 'https://gbfs.citibikenyc.com/gbfs/gbfs.json';
 const FALLBACK_STATION_INFO = 'https://gbfs.citibikenyc.com/gbfs/en/station_information.json';
 const FALLBACK_STATION_STATUS = 'https://gbfs.citibikenyc.com/gbfs/en/station_status.json';
 
-const NEARBY_DOCK_COUNT = 3;
+const NEARBY_STATION_COUNT = 3;
 
 interface StationInfo {
   station_id: string;
@@ -18,14 +18,18 @@ interface StationInfo {
 interface StationStatus {
   station_id: string;
   num_docks_available: number;
+  num_bikes_available: number;
+  num_ebikes_available?: number;
   is_returning: number;
 }
 
-interface Dock {
+interface Station {
   name: string;
   distanceMeters: number;
   docksAvailable: number;
   acceptingReturns: boolean;
+  bikesAvailable: number;
+  ebikesAvailable: number;
 }
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -87,6 +91,13 @@ function parseLocation(req: VercelRequest): { lat: number; lng: number } | null 
   return { lat, lng };
 }
 
+function parseType(req: VercelRequest): 'dock' | 'bike' {
+  const body: any = req.body ?? {};
+  const query = req.query ?? {};
+  const raw = String(body?.type ?? query?.type ?? 'dock').toLowerCase();
+  return raw === 'bike' ? 'bike' : 'dock';
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Use POST.' });
@@ -99,43 +110,53 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
+  const type = parseType(req);
+
   try {
     const { info, status } = await getFeedUrls();
     const [infoRes, statusRes] = await Promise.all([fetch(info), fetch(status)]);
     const infoJson: any = await infoRes.json();
     const statusJson: any = await statusRes.json();
 
-    const stations: StationInfo[] = infoJson.data.stations;
+    const stationInfos: StationInfo[] = infoJson.data.stations;
     const statuses: StationStatus[] = statusJson.data.stations;
     const statusById = new Map(statuses.map((s) => [s.station_id, s]));
 
-    const docks: Dock[] = stations
+    const stations: Station[] = stationInfos
       .map((station) => {
         const st = statusById.get(station.station_id);
         if (!st) return null;
+
+        const ebikesAvailable = st.num_ebikes_available ?? 0;
 
         return {
           name: station.name,
           distanceMeters: haversineMeters(location.lat, location.lng, station.lat, station.lon),
           docksAvailable: st.num_docks_available ?? 0,
           acceptingReturns: !!st.is_returning,
-        } as Dock;
+          bikesAvailable: Math.max(0, (st.num_bikes_available ?? 0) - ebikesAvailable),
+          ebikesAvailable,
+        } as Station;
       })
-      .filter((d): d is Dock => d !== null)
+      .filter((s): s is Station => s !== null)
       .sort((a, b) => a.distanceMeters - b.distanceMeters)
-      .slice(0, NEARBY_DOCK_COUNT);
+      .slice(0, NEARBY_STATION_COUNT);
 
-    if (docks.length === 0) {
-      res.status(200).json({ summary: 'No nearby docks found.' });
+    if (stations.length === 0) {
+      res.status(200).json({ summary: 'No nearby stations found.' });
       return;
     }
 
-    const describe = (d: Dock) => {
-      const status = d.acceptingReturns ? `${d.docksAvailable} open` : 'not accepting returns';
-      return `${d.name}, ${status}`;
+    const describeDock = (s: Station) => {
+      const status = s.acceptingReturns ? `${s.docksAvailable} open` : 'not accepting returns';
+      return `${s.name}, ${status}`;
     };
 
-    res.status(200).json({ summary: docks.map(describe).join('. ') + '.' });
+    const describeBike = (s: Station) => `${s.name}: ${s.ebikesAvailable} e-bikes, ${s.bikesAvailable} regular bikes`;
+
+    const describe = type === 'bike' ? describeBike : describeDock;
+
+    res.status(200).json({ summary: stations.map(describe).join('. ') + '.' });
   } catch (err) {
     res.status(502).json({ error: 'Could not reach bike share data right now.' });
   }
