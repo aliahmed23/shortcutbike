@@ -152,7 +152,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return `${s.name}, ${status}`;
     };
 
-    const describeBike = (s: Station) => `${s.name}: ${s.ebikesAvailable} e-bikes, ${s.bikesAvailable} regular bikes`;
+    const describeBike = (s: Station) => `${s.name}: ${s.ebikesAvailable} E Bikes, ${s.bikesAvailable} regular bikes`;
 
     const describe = type === 'bike' ? describeBike : describeDock;
 
