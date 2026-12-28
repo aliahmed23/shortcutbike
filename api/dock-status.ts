@@ -7,6 +7,7 @@ const FALLBACK_STATION_INFO = 'https://gbfs.citibikenyc.com/gbfs/en/station_info
 const FALLBACK_STATION_STATUS = 'https://gbfs.citibikenyc.com/gbfs/en/station_status.json';
 
 const NEARBY_STATION_COUNT = 3;
+const OPTION_WORDS = ['one', 'two', 'three'];
 
 interface StationInfo {
   station_id: string;
@@ -25,11 +26,31 @@ interface StationStatus {
 
 interface Station {
   name: string;
+  latitude: number;
+  longitude: number;
   distanceMeters: number;
   docksAvailable: number;
   acceptingReturns: boolean;
   bikesAvailable: number;
   ebikesAvailable: number;
+}
+
+export interface StationOption {
+  name: string;
+  latitude: number;
+  longitude: number;
+  availableDocks: number;
+  navigationUrl: string;
+}
+
+export interface DockStatusResponse {
+  summary: string;
+  // Keyed "1", "2", "3" to match the options spoken in `summary`.
+  stations: Record<string, StationOption>;
+}
+
+function cyclingUrl(latitude: number, longitude: number): string {
+  return `https://maps.apple.com/?daddr=${latitude},${longitude}&dirflg=c`;
 }
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -131,6 +152,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         return {
           name: station.name,
+          latitude: station.lat,
+          longitude: station.lon,
           distanceMeters: haversineMeters(location.lat, location.lng, station.lat, station.lon),
           docksAvailable: st.num_docks_available ?? 0,
           acceptingReturns: !!st.is_returning,
@@ -143,7 +166,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .slice(0, NEARBY_STATION_COUNT);
 
     if (stations.length === 0) {
-      res.status(200).json({ summary: 'No nearby stations found.' });
+      const empty: DockStatusResponse = { summary: 'No nearby stations found.', stations: {} };
+      res.status(200).json(empty);
       return;
     }
 
@@ -156,7 +180,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const describe = type === 'bike' ? describeBike : describeDock;
 
-    res.status(200).json({ summary: stations.map(describe).join('. ') + '.' });
+    const response: DockStatusResponse = {
+      summary: stations.map((s, i) => `Option ${OPTION_WORDS[i]}, ${describe(s)}`).join('. ') + '.',
+      stations: Object.fromEntries(
+        stations.map((s, i): [string, StationOption] => [
+          String(i + 1),
+          {
+            name: s.name,
+            latitude: s.latitude,
+            longitude: s.longitude,
+            availableDocks: s.docksAvailable,
+            navigationUrl: cyclingUrl(s.latitude, s.longitude),
+          },
+        ]),
+      ),
+    };
+    res.status(200).json(response);
   } catch (err) {
     res.status(502).json({ error: 'Could not reach bike share data right now.' });
   }
